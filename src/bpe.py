@@ -29,7 +29,10 @@ def get_pair_counts(ids: list[int]) -> dict[tuple[int, int], int]:
 
     힌트: zip(ids, ids[1:])를 쓰면 인접 쌍을 순회할 수 있습니다.
     """
-    raise NotImplementedError("get_pair_counts를 구현하세요.")
+    counts = {} 
+    for pair in zip(ids, ids[1:]):
+        counts[pair] = counts.get(pair, 0) + 1
+    return counts
 
 
 def merge_pair(ids: list[int], pair: tuple[int, int], new_id: int) -> list[int]:
@@ -45,7 +48,16 @@ def merge_pair(ids: list[int], pair: tuple[int, int], new_id: int) -> list[int]:
     - 왼쪽부터 훑으면서 매칭되면 두 칸을 건너뜁니다. 겹쳐서 치환하면 안 됩니다.
     - 입력 리스트를 제자리에서 수정하지 말고 새 리스트를 반환하세요.
     """
-    raise NotImplementedError("merge_pair를 구현하세요.")
+    i = 0
+    new_ids = []
+    while i < len(ids):
+        if i+1 < len(ids) and (ids[i], ids[i+1]) == pair:
+            new_ids.append(new_id)
+            i += 2
+        else: 
+            new_ids.append(ids[i])
+            i += 1
+    return new_ids
 
 
 class BPETokenizer:
@@ -56,6 +68,7 @@ class BPETokenizer:
         self.merges: list[tuple[int, int]] = []
         self._init_special_tokens()
 
+    # SPECIAL_TOKENS = [PAD_TOKEN, UNK_TOKEN, BOS_TOKEN, EOS_TOKEN]
     def _init_special_tokens(self):
         self.id_to_token, self.token_to_id, self.merges = {}, {}, []
         for tok, idx in SPECIAL_IDS.items():
@@ -94,9 +107,21 @@ class BPETokenizer:
         따라서 merges의 순서와 새 ID 규칙이 어긋나면 encode 결과가 달라집니다.
         """
         self._init_special_tokens()
-        ids = [b + BYTE_OFFSET for b in corpus.encode("utf-8")]
+        ids = [b + BYTE_OFFSET for b in corpus.encode("utf-8")] 
+        #[101, 101, 101, 102, 104, 101, 101, 101, 102, 101, 103]
         while len(self.id_to_token) < self.vocab_size:
-            raise NotImplementedError("BPETokenizer.train의 병합 루프를 구현하세요.")
+            counts = get_pair_counts(ids)
+            if len(counts) == 0: 
+                break
+            best = max(counts, key=lambda p: (counts[p], -p[0], -p[1])) 
+            if counts.get(best) < 2:
+                break
+            new_id = len(self.id_to_token)
+            new_token = self.id_to_token[best[0]] + self.id_to_token[best[1]]
+            self.id_to_token[new_id] = new_token
+            self.token_to_id[new_token] = new_id
+            self.merges.append(best)
+            ids = merge_pair(ids, best, new_id)
         return self
 
     def save(self, path):
