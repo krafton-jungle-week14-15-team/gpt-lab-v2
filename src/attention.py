@@ -15,7 +15,6 @@ try:
 except ImportError:
     from attention_practice import scaled_dot_product_attention
 
-
 class MultiHeadAttention(nn.Module):
     def __init__(self, d_in, d_out, context_length, dropout, num_heads, qkv_bias=False):
         super().__init__()
@@ -63,4 +62,33 @@ class MultiHeadAttention(nn.Module):
         - 결합할 때 축을 바꾼 뒤 바로 view              -> RuntimeError (memory layout 문제)
         - self.dropout을 넘기지 않음                   -> attention dropout 테스트 실패
         """
-        raise NotImplementedError("MultiHeadAttention.forward를 구현하세요.")
+        
+        B, T, d_in = x.shape
+        H, D = self.num_heads, self.head_dim
+
+        # 1) Q, K, V                                   (B, T, d_out)
+        queries = self.W_query(x)
+        keys = self.W_key(x)
+        values = self.W_value(x)
+
+        # 2) head 분리: 칸막이(view) → 헤드별로 모으기(transpose)   (B, H, T, D)
+        queries = queries.view(B, T, H, D).transpose(1, 2)
+        keys = keys.view(B, T, H, D).transpose(1, 2)
+        values = values.view(B, T, H, D).transpose(1, 2)
+
+        # 3) 마스크를 입력 길이에 맞게 자르기               (T, T)
+        mask = self.mask.bool()[:T, :T] if causal_mask else None
+
+        # 4) 헤드별 어텐션 (한 번에)                       (B, H, T, D), (B, H, T, T)
+        context_vec, attn_weights = scaled_dot_product_attention(
+            queries, keys, values, mask=mask, dropout=self.dropout)
+
+        # 5) head 결합: 2)의 역순                          (B, T, d_out)
+        context_vec = context_vec.transpose(1, 2).contiguous().view(B, T, self.d_out)
+
+        # 6) 출력 투영                                     (B, T, d_out)
+        context_vec = self.out_proj(context_vec)
+
+        if return_attention_weights:
+            return context_vec, attn_weights
+        return context_vec
