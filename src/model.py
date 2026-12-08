@@ -106,9 +106,6 @@ class TransformerBlock(nn.Module):
 
         return x
 
-
-
-
 class GPTModel(nn.Module):
     def __init__(self, cfg):
         super().__init__()
@@ -119,7 +116,7 @@ class GPTModel(nn.Module):
             *[TransformerBlock(cfg) for _ in range(cfg["n_layers"])])
         self.final_norm = LayerNorm(cfg["emb_dim"])
         self.out_head = nn.Linear(cfg["emb_dim"], cfg["vocab_size"], bias=False)
-
+ 
     def forward(self, in_idx):
         """
         TODO (약 7줄): token ID에서 logits까지 계산합니다.
@@ -132,7 +129,19 @@ class GPTModel(nn.Module):
         - 위치 인덱스는 0..T-1입니다. 입력과 같은 device에 만들어야 GPU에서 오류가 나지 않습니다.
         - logits는 softmax 전 점수입니다. loss는 train.py의 calc_loss_batch에서 계산합니다.
         """
-        raise NotImplementedError("GPTModel.forward를 구현하세요.")
+        batch_size, seq_len = in_idx.shape # 입력 모양 꺼내기: (1, 3)이면 batch_size=1, seq_len=3
+        tok_embeds = self.tok_emb(in_idx)  # 토큰 임베딩: (1, 3) → (1, 3, 768)
+        # 위치 임베딩
+        pos_ids = torch.arange(seq_len, device=in_idx.device)   # tensor([0, 1, 2])
+        pos_embeds = self.pos_emb(pos_ids)                      # (3,) → (3, 768)
+        # 두개 더하기
+        x = tok_embeds + pos_embeds  
+        
+        x = self.drop_emb(x)
+        x = self.trf_blocks(x)
+        x = self.final_norm(x)
+        logits = self.out_head(x)
+        return logits
 
 
 def generate_text_simple(model, idx, max_new_tokens, context_size):
@@ -147,8 +156,18 @@ def generate_text_simple(model, idx, max_new_tokens, context_size):
 
     Args:    idx (B, T)
     Returns: (B, T + max_new_tokens)
-
     생성 중에는 gradient가 필요 없으므로 torch.no_grad()로 감쌉니다.
     temperature/top-k를 붙인 확장판은 train.py의 generate()로 제공됩니다.
     """
-    raise NotImplementedError("generate_text_simple을 구현하세요.")
+
+    for _ in range(max_new_tokens):
+        idx_cond = idx[:, -context_size:]
+        with torch.no_grad():
+            logits = model(idx_cond)
+
+        logits = logits[:, -1, :]
+        probas = torch.softmax(logits, dim=-1) # 소프트맥스는 있어도 되고 없어도 됨 (점수 순위 안바꿔서)
+        idx_next = torch.argmax(probas, dim=-1, keepdim=True) # greedy (가장 점수가 높은 토큰 하나 고르기) 
+        idx = torch.cat((idx, idx_next), dim=1)
+    return idx
+
