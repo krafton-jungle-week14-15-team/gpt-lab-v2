@@ -27,7 +27,7 @@
 | mask 있음 | 약 3.8                 | 이 영화는지.... 내용이다. 이 너무 9점정도 아깝다시는 ㅋㅋ |
 | mask 없음 | **거의 0**              | 이 영화는**는는는는는는는는는는는**…               |
 
-![causal mask 유무에 따른 train/val loss](docs/hnjee/readme/exp1_loss.png)
+![causal mask 유무에 따른 train/val loss](img/exp1_loss.png)
 
 > loss는 거의 0인데 문장은 "는는는". 모델은 예측하는 법이 아니라 **다음 칸을 베끼는 법**을 배웠다.
 
@@ -35,7 +35,7 @@
 
 처음 보는 val에서는 베끼기가 안 통해 loss가 올라갈 줄 알았지만, val loss도 **0.11**까지 떨어졌다(mask 있음 4.78). val에서도 mask가 없으니 정답이 보였기 때문이다. 그래서 평가할 때만 mask를 다시 씌워 채점했더니, 같은 모델의 loss가 **10.1**로 랜덤 추측(6.9)보다 나빠졌다.
 
-![no_mask를 마스크 씌운 val로 재채점](docs/hnjee/readme/exp1_rescore.png)
+![no_mask를 마스크 씌운 val로 재채점](img/exp1_rescore.png)
 
 같은 모델인데 채점 조건에 따라 loss가 0.1도, 10.1도 된다.
 
@@ -61,10 +61,10 @@
 **결과: 예측과 달랐다.** (150만 자 · 6 epoch, seed 3개)
 - ① head 1개는 흐릿하지 않았다. **바로 앞 조각 하나**에 뚜렷하게 집중했다. head 4개도 역할은 나뉘었지만 "주어 / 이유"가 아니라 "바로 앞 조각 / 넓게 봄"이었다
 
-![1층 attention map: head 1개 vs head 4개](docs/hnjee/readme/exp2_attention_layer1.png)
+![1층 attention map: head 1개 vs head 4개](img/exp2_attention_layer1.png)
 
 - ② loss는 나빠지지 않았다. **오히려 head 1개가 조금 낮았다** (4.041 vs 4.085, seed 3번 모두)
-![seed별 최종 val loss](docs/hnjee/readme/exp2_val_loss.png)
+![seed별 최종 val loss](img/exp2_val_loss.png)
 
 
 **이유:** 어휘가 1,000개뿐인 tokenizer라 단어가 **조각으로 잘린다**.
@@ -92,7 +92,7 @@
 사전학습만 바꾸고 파인튜닝(리뷰 4,000개, 아래층 동결)과 평가(test 3,000개)는 고정. 파인튜닝 seed 3개
 
 **결과: 절반만 맞았다.**
-![백본별 감성 분류 test 정확도](docs/hnjee/readme/test_accuracy.png)
+![백본별 감성 분류 test 정확도](img/test_accuracy.png)
 - **사전학습 없이도 61%:** 언어를 전혀 모르는 무작위 모델도 토큰마다 서로 다른 벡터를 갖는다. 의미는 몰라도 "재밌"과 "최악"은 구분되니, 파인튜닝 때 학습되는 마지막 블록과 분류 head가 **"어떤 토큰이 들어 있나"만으로** 감정을 맞히는 법을 배운다. 사전학습은 이 기준점을 넘어야 효과가 있는 것임을 확인할 수 있다. 
 - **같은 데이터(10만자)를 반복한 사전학습:** 문장은 눈에 띄게 자연스러워졌지만, 분류는 기준점과 그대로
 
