@@ -81,6 +81,8 @@ class TransformerBlock(nn.Module):
         self.norm1 = LayerNorm(cfg["emb_dim"])
         self.norm2 = LayerNorm(cfg["emb_dim"])
         self.drop_shortcut = nn.Dropout(cfg["drop_rate"])
+        self.use_causal_mask = cfg.get("causal_mask", True)
+
 
     def forward(self, x):
         """
@@ -95,7 +97,7 @@ class TransformerBlock(nn.Module):
         # 어텐션 블록
         shortcut = x # shortcut 저장
         x = self.norm1(x)
-        x = self.att(x)
+        x = self.att(x, causal_mask=self.use_causal_mask)
         x = self.drop_shortcut(x)
         x = x + shortcut
 
@@ -119,6 +121,7 @@ class GPTModel(nn.Module):
             *[TransformerBlock(cfg) for _ in range(cfg["n_layers"])])
         self.final_norm = LayerNorm(cfg["emb_dim"])
         self.out_head = nn.Linear(cfg["emb_dim"], cfg["vocab_size"], bias=False)
+        self.use_pos_emb = cfg.get("pos_emb", True)
 
     def forward(self, in_idx):
         """
@@ -135,8 +138,10 @@ class GPTModel(nn.Module):
 
         batch_size, seq_len = in_idx.shape
         tok_embeds = self.tok_emb(in_idx)
-        pos_embeds = self.pos_emb(torch.arange(seq_len, device=in_idx.device))
-        x = tok_embeds + pos_embeds
+        if self.use_pos_emb:
+            x = tok_embeds + self.pos_emb(torch.arange(seq_len, device=in_idx.device))
+        else:
+            x = tok_embeds
         x = self.drop_emb(x)
         x = self.trf_blocks(x)
         x = self.final_norm(x)
