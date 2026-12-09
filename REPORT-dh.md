@@ -6,7 +6,7 @@
 
 | 반 | 팀명 | 팀원 | 구현·리뷰 방식 |
 |---|---|---|---|
-| 4|AI 못된고양이 | 이현지A, 오동환 | 교제, AI 답변 참고 |
+| 4|AI 못된고양이 | 이현지A, 오동환 | 교재, AI 답변 참고 |
 
 ---
 
@@ -122,7 +122,7 @@ logits에 softmax를 적용하면 다음 토큰이 각 단어일 확률이 됩�
 
 ## 3. 검증 결과
 
--- 전체 테스트 결과: 97 passed, 0 failed
+- 전체 테스트 결과: 97 passed, 0 failed
   - Day 2 BPE 17 / Day 3 Dataset 6 / Day 4 Single-head 10 / Day 5 Multi-head 12 / Day 6 Block 13 / Day 7 GPTModel·loss 28 / Day 8 분류 11
 - 초기 loss와 `ln(vocab_size)` 비교: 5.816 vs 5.704 (Smoke, vocab 300, logits (4, 16, 300))
 - causal mask 확인 (mask 적용 전·후 attention matrix, 미래 token 변경 실험):
