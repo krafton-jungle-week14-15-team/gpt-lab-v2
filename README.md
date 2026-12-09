@@ -1,117 +1,109 @@
-# 과제 - mini GPT LLM 구현
+# 부품을 빼 보며 확인하는 작은 GPT
 
-PyTorch 기본 모듈로 작은 GPT 계열 언어 모델을 구현하며 대규모 언어 모델(LLM)의 기본 개념과 동작 원리를 이해하는 교육용 과제입니다.
+> 직접 만든 작은 GPT에서 당연하게 넣었던 부품을 빼거나 바꿔 보고, 무엇이 깨지는지 확인했다.
 
-목표는 자연스러운 문장 생성이나 분류 정확도 경쟁이 아닙니다. 다음 흐름을 코드와 실험으로 연결하고, 각 구성 요소가 왜 필요한지 설명하는 것이 목표입니다.
+| | 질문 | 바꾼 부품 |
+|---|---|---|
+| 실험 1 | 미래 토큰을 가리는 mask를 빼면? | causal mask를 뺀다 |
+| 실험 2 | attention을 head 하나로 줄이면 많이 나빠질까? | head를 4개에서 1개로 줄인다 |
+| 실험 3 | 사전학습이 실제 분류에 도움이 될까? | 사전학습을 빼거나 데이터 양을 바꾼다 |
 
-```text
-text -> BPE token -> next-token Dataset -> embedding
-     -> causal self-attention -> TransformerBlock x N -> logits -> loss / generation
-     -> out_head 교체 -> 마지막 non-pad 위치 -> 감성 분류
+모델: 블록 2개짜리 작은 GPT (파라미터 66만 개, GPT-2 small의 약 190분의 1) · 네이버 영화 리뷰(NSMC)로 학습
+
+---
+
+## 실험 1. causal mask를 빼면?
+
+**왜 필요한가:** 다음 토큰을 맞히는 연습인데, 정답(다음 토큰)이 보이면 연습이 안 된다. 그래서 mask로 뒤쪽 토큰을 가린다.
+
+**예측:**
+- ① mask를 빼면 정답을 보고 베끼니까 **train loss는 크게 내려갈 것**
+- ② 하지만 실제로 문장을 만들게 하면 **생성이 망가질 것**
+
+**결과: 예측대로였다.**
+
+|         | train loss (20 epoch) | 생성 ("이 영화는"으로 시작)                   |
+| ------- | --------------------- | ----------------------------------- |
+| mask 있음 | 약 3.8                 | 이 영화는지.... 내용이다. 이 너무 9점정도 아깝다시는 ㅋㅋ |
+| mask 없음 | **거의 0**              | 이 영화는**는는는는는는는는는는는**…               |
+
+![causal mask 유무에 따른 train/val loss](img/exp1_loss.png)
+
+> loss는 거의 0인데 문장은 "는는는". 모델은 예측하는 법이 아니라 **다음 칸을 베끼는 법**을 배웠다.
+
+**추가로: val loss는?**
+
+처음 보는 val에서는 베끼기가 안 통해 loss가 올라갈 줄 알았지만, val loss도 **0.11**까지 떨어졌다(mask 있음 4.78). val에서도 mask가 없으니 정답이 보였기 때문이다. 그래서 평가할 때만 mask를 다시 씌워 채점했더니, 같은 모델의 loss가 **10.1**로 랜덤 추측(6.9)보다 나빠졌다.
+
+![no_mask를 마스크 씌운 val로 재채점](img/exp1_rescore.png)
+
+같은 모델인데 채점 조건에 따라 loss가 0.1도, 10.1도 된다.
+
+**결론:** causal mask가 있어야 모델이 **예측**을 배운다. 그래서 학습과 평가 모두 생성할 때처럼 **미래를 가려야** 한다.
+
+**인사이트**
+
+> 모델은 loss를 줄이는 **가장 쉬운 길**을 찾아간다. loss가 낮다고 원하는 걸 배운 건 아니다.
+
+---
+
+## 실험 2. 멀티 헤드를 하나로 줄이면?
+
+**왜 필요한가:** 한 단어를 이해하려면 여러 단서를 동시에 봐야 한다. head가 여럿이면 head마다 다른 단서를 뚜렷하게 나눠 볼 수 있다.
+
+> "고양이가 공을 쫓다가 지쳐서 결국 **잠들었다**"
+> → 한 head는 주어 "고양이가"를, 다른 head는 이유 "지쳐서"를 본다
+
+**예측:** head를 4개에서 1개로 줄이면 (파라미터 수와 초기 가중치는 동일)
+- ① 여러 단서를 한 head가 떠안아 attention이 **흐릿하게 섞일 것**
+- ② 그래서 **loss가 나빠질 것**
+
+**결과: 예측과 달랐다.** (150만 자 · 6 epoch, seed 3개)
+- ① head 1개는 흐릿하지 않았다. **바로 앞 조각 하나**에 뚜렷하게 집중했다. head 4개도 역할은 나뉘었지만 "주어 / 이유"가 아니라 "바로 앞 조각 / 넓게 봄"이었다
+
+![1층 attention map: head 1개 vs head 4개](img/exp2_attention_layer1.png)
+
+- ② loss는 나빠지지 않았다. **오히려 head 1개가 조금 낮았다** (4.041 vs 4.085, seed 3번 모두)
+![seed별 최종 val loss](img/exp2_val_loss.png)
+
+
+**이유:** 어휘가 1,000개뿐인 tokenizer라 단어가 **조각으로 잘린다**.
+
+```
+스 | 토리 | 가 | _신 | 선 | 하 | 다.
 ```
 
-세부 과제 안내는 함께 배포된 과제 문서 「과제 - GPT LLM 구현」을 먼저 읽으세요.
+맞혀야 할 문제 대부분이 "단어 마무리하기"라서, 가장 중요한 단서는 바로 앞 조각 하나였다. 볼 것이 하나뿐이니 head 하나가 128차원 전체로 집중하는 편이 32차원씩 나누는 것보다 유리했다 (가설).
 
-## 빠른 시작
+**결론:** 이 모델에서는 head를 하나로 줄여도 **나빠지지 않았다**. 볼 것이 바로 앞 조각 하나뿐이었기 때문이다. 멀티 헤드는 볼 것이 여러 가지일 때(예: 주어와 이유를 함께 봐야 할 때)를 위한 부품이다.
 
-```bash
-conda create -n gpt-lab python=3.12 -y
-conda activate gpt-lab
-pip install -r requirements.txt
-python download_data.py
+**인사이트**
 
-python tools/selfcheck.py --day 1
-```
+> 부품은 모델에게 **그 역할이 필요할 때만** 쓸모가 있다. 무엇이 필요한지는 데이터와 토큰 방식이 정한다.
 
-Day 1은 코드 없이 LLM과 GPT의 기본 개념을 공부하는 날입니다. TODO 구현은 Day 2의 BPE부터 시작합니다. 처음에는 전체 테스트가 실패하는 것이 정상입니다. 현재 Day의 TODO를 직접 구현하고 해당 테스트부터 통과시키세요.
 
-모든 명령은 프로젝트 루트(`README.md`가 있는 폴더)에서 실행합니다.
+---
 
-### Mac
+## 실험 3. 사전학습은 분류에 도움이 될까?
 
-1. [Miniconda](https://docs.conda.io/en/latest/miniconda.html)를 설치합니다. Apple Silicon은 `arm64`, Intel Mac은 `x86_64` 설치 파일을 선택합니다.
-2. 터미널을 새로 열고 위 "빠른 시작" 명령을 순서대로 실행합니다.
+**왜 필요한가:** 라벨 없는 텍스트로 다음 토큰 맞히기를 하며 언어를 미리 배워 두면, 적은 라벨로도 분류를 잘할 수 있다.
 
-### Windows
+**예측:** 다음 토큰을 더 잘 맞히는 모델(= 언어를 더 잘 아는 모델)일수록 **분류도 더 잘할 것**
+사전학습만 바꾸고 파인튜닝(리뷰 4,000개, 아래층 동결)과 평가(test 3,000개)는 고정. 파인튜닝 seed 3개
 
-1. [Miniconda](https://docs.conda.io/en/latest/miniconda.html) Windows 설치 파일을 설치합니다.
-2. 시작 메뉴에서 **Anaconda Prompt (miniconda3)** 를 열고 프로젝트 폴더로 이동합니다.
-   ```bat
-   cd C:\path\to\gpt-lab-v2
-   ```
-3. 위 "빠른 시작" 명령을 순서대로 실행합니다. PowerShell에서 `conda activate`가 동작하지 않으면 `conda init powershell` 실행 후 터미널을 다시 엽니다.
+**결과: 절반만 맞았다.**
+![백본별 감성 분류 test 정확도](img/test_accuracy.png)
+- **사전학습 없이도 61%:** 언어를 전혀 모르는 무작위 모델도 토큰마다 서로 다른 벡터를 갖는다. 의미는 몰라도 "재밌"과 "최악"은 구분되니, 파인튜닝 때 학습되는 마지막 블록과 분류 head가 **"어떤 토큰이 들어 있나"만으로** 감정을 맞히는 법을 배운다. 사전학습은 이 기준점을 넘어야 효과가 있는 것임을 확인할 수 있다. 
+- **같은 데이터(10만자)를 반복한 사전학습:** 문장은 눈에 띄게 자연스러워졌지만, 분류는 기준점과 그대로
 
-### Colab
+| 사전학습                 | 언어 모델 실력 (글자당 val loss, 낮을수록 좋음) | 생성 예시 ("이 영화는"으로 시작)                  | 분류 정확도          |
+| -------------------- | -------------------------------- | ------------------------------------- | --------------- |
+| 10만 자 × 5 epoch      | 4.69                             | 건가 있는 이영화가 있는 이야기이 없는건가...            | 62.6%           |
+| 10만 자 × **20** epoch | **4.05** (좋아짐)                   | 아니고싶은 영화였네요. ㅠㅠ ... 이 너무 재밌어요 ... 9점이 | 62.5% (**그대로**) |
+- **새 데이터를 본 사전학습:** 처음으로 +6%p. 모델을 4.5배 키워도 67%로 같았다 → 차이를 만든 건 **새로운 데이터**. 감정 판단에 쓸 만한 표현은 더 다양한 문장을 봐야 생겼다
 
-모델 학습에는 GPU 런타임을 권장합니다. `gpt-lab.ipynb`를 Colab에서 열고 **런타임 -> 런타임 유형 변경**에서 GPU를 선택한 뒤 맨 위 환경설정 셀을 실행하면 저장소 URL과 GitHub token을 묻습니다. 저장소 URL은 `https://github.com/USERNAME/gpt-lab-v2`처럼 입력하고, 공개 저장소라면 token 입력란에서 Enter를 누릅니다.
+**결론:** 사전학습은 **새로운 데이터를 봤을 때만** 분류에 도움이 됐다. 같은 데이터를 반복한 사전학습은 문장만 자연스럽게 만들었다.
 
-### 데이터
+**인사이트**
 
-`python download_data.py`가 NSMC 원본을 내려받아 다음 파일을 `data/`에 만듭니다. 노트북은 파일이 없으면 자동으로 실행합니다. 생성된 데이터와 checkpoint는 `.gitignore`에 포함되어 있으므로 commit하지 않습니다.
-
-| 파일 | 용도 |
-| --- | --- |
-| `data/nsmc_lm_train.txt`, `data/nsmc_lm_val.txt` | next-token 사전 학습 텍스트 |
-| `data/nsmc_sentiment_{train,val,test}.jsonl` | 감성 분류 데이터 |
-| `data/nsmc_bpe_vocab_smoke.json`, `data/nsmc_bpe_vocab_light.json` | 제공 BPE vocabulary |
-
-## 직접 구현하는 범위
-
-| Day | 파일 | 구현 대상 |
-| ---: | --- | --- |
-| 2 | `src/bpe.py` | `get_pair_counts`, `merge_pair`, `BPETokenizer.train`의 병합 루프 |
-| 3 | `src/dataset.py` | `GPTDatasetV1.__init__`의 슬라이딩 윈도 루프 |
-| 4 | `src/attention_practice.py` | `scaled_dot_product_attention` (Day 5에서 재사용) |
-| 5 | `src/attention.py` | `MultiHeadAttention.forward` |
-| 6 | `src/model.py` | `LayerNorm.forward`, `FeedForward.__init__`의 `self.layers`, `TransformerBlock.forward` |
-| 7 | `src/model.py` | `GPTModel.forward`, `generate_text_simple` |
-| 7 | `src/train.py` | `calc_loss_batch` |
-| 8 | `src/finetune.py` | `prepare_for_classification`, `last_token_logits` |
-
-이름과 구조는 교재 코드(`GPTDatasetV1`, `MultiHeadAttention`, `GPTModel`, `train_model_simple`, `train_classifier_simple` 등)를 따릅니다. BPE의 특수 token·encode·decode·save·load, `create_dataloader_v1`, 각 모듈의 생성자, GELU, `train_model_simple`·평가·checkpoint·sampling(`src/train.py`), 감성 데이터셋과 `train_classifier_simple`(`src/finetune.py`), 실행 규모별 설정(`src/configs.py`)은 제공됩니다. 제공 코드를 다시 작성할 필요는 없지만 핵심 함수가 어디서 호출되는지는 읽어야 합니다.
-
-TODO의 docstring에는 입력·출력 shape, 지켜야 할 조건, 자주 하는 실수가 있습니다. 그것만으로 막히면 `HINTS.md`의 힌트를 1단계부터 하나씩 여세요. 몇 단계 힌트를 사용했는지 `REPORT.md`의 "참고와 AI 사용"에 기록합니다.
-
-## Day별 진행
-
-Day는 학습 순서를 구분하는 이름입니다. 현재 Day의 테스트와 개념 질문을 확인했다면 날짜를 기다리지 말고 다음 Day로 진행하세요.
-
-각 Day의 TODO를 작성하기 전에 교재 『밑바닥부터 만들면서 배우는 LLM』의 해당 범위를 먼저 읽습니다. 읽을 범위와 교재와 다른 점은 과제 문서의 각 Day 절에 있습니다.
-
-| Day | 주제 | 먼저 읽을 교재 | 확인 명령 |
-| ---: | --- | --- | --- |
-| 1 | LLM과 GPT 기본 개념 (코드 없음) | 1장 전체(1.1~1.8) | `python tools/selfcheck.py --day 1` |
-| 2 | byte-level BPE | 2.1~2.5 | `python tools/selfcheck.py --day 2` |
-| 3 | Next-token Dataset과 Embedding | 2.6~2.8 | `python tools/selfcheck.py --day 3` |
-| 4 | Single-head Attention | 3.1~3.4, 3.5.1 | `python tools/selfcheck.py --day 4` |
-| 5 | Causal Multi-Head Attention | 3.5.2~3.5.3, 3.6 | `python tools/selfcheck.py --day 5` |
-| 6 | LayerNorm, FeedForward, TransformerBlock | 4.1~4.5 | `python tools/selfcheck.py --day 6` |
-| 7 | GPTModel, loss, greedy generation, Smoke 실행 | 4.6~4.7, 5.1.1~5.1.3, 5.2, 5.4 | `python tools/selfcheck.py --day 7 --trace` |
-| 8 | 감성 분류 head, Light 실행, 여건에 따른 Basic 확장 | 6.1~6.3, 6.5~6.7 | `python tools/selfcheck.py --day 8` |
-
-Day 1의 교재 1장 읽기 안내와 참고 자료(영상, 인터랙티브 시각화, 한국어 자료)는 과제 문서 7.1절에 있습니다. 모든 Day를 마치면 `python tools/selfcheck.py --all`로 전체 테스트를 확인하고 `REPORT.md`를 완성합니다.
-
-실행 규모는 Unit -> Smoke -> Light -> Basic 순서로 넓힙니다. 설정은 `src/configs.py`에 있으며, tokenizer와 모델의 vocabulary 크기가 같은지 `assert_vocab_match`로 확인합니다.
-
-| 규모 | 데이터·설정 | 진행 기준 |
-| --- | --- | --- |
-| Smoke | 5천 자, vocab 300, context 32 | 반드시 실행 |
-| Light | 10만 자, vocab 1000, context 64 | Smoke 통과 후 이어서 실행 |
-| Basic | 사전 학습 텍스트 전체(약 140만 자), vocab 3000, context 128 | 여건이 허락하는 범위까지 실행 |
-
-## AI 활용
-
-AI는 개념 이해, PyTorch API 확인, 자신이 작성한 코드의 오류 메시지 해석에 사용할 수 있습니다. TODO 함수 전체 구현이나 테스트 정답 코드를 생성해 붙여 넣는 용도로 사용하지 않습니다. 받은 설명은 작은 tensor, 테스트, PyTorch 공식 동작 중 하나로 직접 검증하고 `REPORT.md`에 기록합니다.
-
-## 완료 기준
-
-```bash
-python tools/selfcheck.py --all
-```
-
-- 직접 구현 대상 TODO 완성과 전체 테스트 통과
-- Smoke 실행 후 Light, 가능한 범위의 Basic 실행과 결과 기록
-- BPE, embedding, causal self-attention, TransformerBlock, next-token loss, autoregressive generation, classification의 역할을 코드 없이 설명
-- `REPORT.md`와 AI·참고 기록 작성
-
-자연스러운 생성 결과, 높은 분류 정확도, 하이퍼파라미터 탐색 결과는 완료 기준이 아닙니다.
+> 다음 토큰을 잘 맞히는 실력이 곧 **과제 실력은 아니다**. 효과를 말하려면 **기준점부터** 재야 한다.
