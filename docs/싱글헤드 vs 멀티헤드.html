@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>싱글헤드 vs 멀티헤드</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Gaegu:wght@400;700&family=IBM+Plex+Sans+KR:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday study, a worksheet you can poke at
+   IDEA the person's own iPad notebook page: ruled paper, highlighter labels, red dotted divider
+   PICTURE the matrices themselves, single head left | multi head right, each step a row
+   COLOUR paper ground, pencil ink, highlighters cyan(query) pink(key) green(value), blue=head 1, orange=head 2
+   TYPE Gaegu for handwritten labels + IBM Plex Sans KR for numbers and text
+   LAYOUT laptop: single | divider | head1 + head2 ; under 900px everything stacks */
+:root{color-scheme:light dark;--bg:light-dark(#fbf8ec,#1d1c19);--ink:light-dark(#2b2a27,#ece8dc);--soft:light-dark(#77736a,#a8a396);--line:light-dark(#e3dfcf,#2c2a26);--q:light-dark(#7ff0f4,#1f6d73);--k:light-dark(#f8c9d6,#7a3a4d);--v:light-dark(#8ee88a,#2f6e2d);--h1:light-dark(#2f7de1,#6fa8f5);--h2:light-dark(#ef8a22,#f4a654);--red:light-dark(#d9302c,#f06a62);--card:light-dark(#fffdf5,#24221e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans KR",system-ui,sans-serif;overflow-x:clip;background-image:repeating-linear-gradient(transparent 0 35px,var(--line) 35px 36px)}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px);max-width:1400px;margin:0 auto}
+.hand{font-family:Gaegu,"IBM Plex Sans KR",cursive}
+h1,h2,h3{margin:0;line-height:1.1;font-weight:700}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px 32px;align-items:end}
+.top>div:first-child{display:contents}
+.title{grid-column:1/-1;justify-self:start;border:2px solid var(--red);border-radius:8px;padding:4px 14px;font-size:clamp(26px,4vw,44px);white-space:nowrap}
+@media(max-width:600px){.title{white-space:normal}}
+.lead{margin:0;padding-left:1.2em;max-width:62ch;color:var(--soft)}
+.ctrl{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font:inherit;font-size:15px;min-height:44px;padding:0 14px;border-radius:22px;border:1.5px solid var(--soft);background:var(--card);color:var(--ink);cursor:pointer}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip:focus-visible,.cell:focus-visible{outline:3px solid var(--h1);outline-offset:2px}
+.tog{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border-radius:22px;border:1.5px solid var(--red);color:var(--red);background:var(--card);cursor:pointer;font-size:15px}
+.tog input{width:18px;height:18px;accent-color:var(--red)}
+@media(max-width:700px){.top{grid-template-columns:minmax(0,1fr)}}
+</style>
+<header class="band top">
+  <div>
+    <h1 class="hand title">셀프 어텐션 — 싱글헤드 vs 멀티헤드</h1>
+    <ul class="lead">
+      <li>예시 문장: <b>고양이가 / 공을 / 쫓다가 / 지쳐서 / 결국 / 잠들었다</b></li>
+      <li>‘잠들었다’는 <b style="color:var(--h1)">누가?</b>(고양이가)와 <b style="color:var(--h2)">왜?</b>(지쳐서)를 동시에 봐야 해요</li>
+      <li>헤드 1은 주어를, 헤드 2는 이유를 찾도록 숫자를 설계했어요</li>
+      <li>싱글헤드는 3×4 W 한 벌, 멀티헤드는 3×2 W 두 벌 (숫자는 같아요)</li>
+      <li><b style="color:var(--h1)">파란 칸</b> = 헤드 1, <b style="color:var(--h2)">주황 칸</b> = 헤드 2 · 칸을 누르면 계산 과정이 나와요</li>
+    </ul>
+  </div>
+  <div class="ctrl">
+    <div class="chips" id="chips" role="group" aria-label="따라갈 토큰"></div>
+    <label class="tog"><input type="checkbox" id="mask"> 코잘 마스크</label>
+  </div>
+</header>
+
+<style>
+.step{border-top:1.5px dashed var(--line)}
+.pill{display:inline-block;padding:2px 14px;border-radius:14px;background:var(--v);font-size:clamp(20px,2.4vw,26px);margin-bottom:6px}
+.pill.q{background:var(--q)}.pill.k{background:var(--k)}
+.note{margin:4px 0 16px;color:var(--soft);max-width:75ch;padding-left:1.2em}
+.note li,.lead li{margin:1px 0}
+.cmp{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:0}
+.side{padding:0 18px}.side:first-child{padding-left:0}
+.multi{border-left:3px dotted var(--red);padding-right:0}
+#st-s .cmp,#st-c .cmp{grid-template-columns:minmax(0,1fr)}
+#st-s .side,#st-c .side{padding:0}
+#st-s .multi,#st-c .multi{border-left:0;border-top:3px dotted var(--red);padding-top:14px;margin-top:10px}
+#st-s .heads,#st-c .heads{grid-template-columns:minmax(0,1fr);gap:12px}
+#st-s .eqrow,#st-c .eqrow{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px}
+#st-s .eqrow>.blk,#st-c .eqrow>.blk{flex:0 1 auto;margin-bottom:6px}
+.heads{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start;margin-bottom:12px}
+@media(max-width:600px){.heads{grid-template-columns:minmax(0,1fr)}}
+.head{border:2px solid var(--h1);border-radius:12px;padding:8px 12px 2px;background:color-mix(in srgb,var(--h1) 4%,var(--bg))}
+.head.h2{border-color:var(--h2);background:color-mix(in srgb,var(--h2) 5%,var(--bg))}
+.hh{font-size:22px;font-weight:700;color:var(--h1);margin:0 0 6px;border-bottom:1.5px dashed currentColor}
+.head.h2 .hh{color:var(--h2)}
+
+.sideh{font-size:24px;margin:0 0 8px}.sideh.s{color:var(--h1)}.sideh.m{color:var(--h2)}
+.sideh.s{color:var(--ink)}
+.blk{margin-bottom:14px}
+.lab{font-size:20px;display:inline-block;padding:0 10px;border-radius:10px;margin:0 0 4px}
+.lab.q{background:var(--q)}.lab.k{background:var(--k)}.lab.v{background:var(--v)}.lab.n{padding:0}
+.lab.h1{outline:2px solid var(--h1)}.lab.h2{outline:2px solid var(--h2)}
+.sc{overflow-x:auto;padding:2px 2px 6px}
+.mx{border-collapse:separate;border-spacing:0;font-size:13.5px;font-variant-numeric:tabular-nums;background:var(--bg)}
+.mx th{font-weight:400;color:var(--soft);font-size:12.5px;padding:0 6px;white-space:nowrap}
+.mx th.r{text-align:right;font-family:Gaegu,cursive;font-size:17px;color:var(--ink)}
+.mx td{padding:0}
+.cell{display:block;width:100%;font:inherit;color:var(--ink);background:transparent;border:0;border-radius:5px;padding:5px 7px;text-align:right;cursor:pointer;white-space:nowrap}
+.cell:hover{box-shadow:inset 0 0 0 1.5px var(--soft)}
+.c1{background:color-mix(in srgb,var(--h1) 13%,transparent)}
+.c2{background:color-mix(in srgb,var(--h2) 15%,transparent)}
+.mx tr.sel th.r{color:var(--red);font-weight:700}
+.mx tr.sel td{background:color-mix(in srgb,var(--red) 9%,transparent)}
+#st-s .side:first-child .eqrow{flex-wrap:nowrap;overflow-x:auto;gap:4px 10px;padding-bottom:4px}
+#st-s .side:first-child .eqrow>.blk{flex:none}
+#st-s .side:first-child .eqrow .sc{overflow:visible}
+#st-s .side:first-child .cell{padding:4px 5px}
+.cell.colsel{box-shadow:inset 0 0 0 1.5px var(--red);background-image:linear-gradient(color-mix(in srgb,var(--red) 10%,transparent),color-mix(in srgb,var(--red) 10%,transparent))}
+.op{font-family:Gaegu,cursive;font-size:36px;line-height:1;color:var(--soft);display:flex;flex-direction:column;align-items:center;gap:4px;padding-top:18px}
+.op small{font-family:'IBM Plex Sans KR',sans-serif;font-size:12px;white-space:nowrap}
+.cell.pick{box-shadow:inset 0 0 0 2px var(--red)}
+.cell.masked{color:var(--soft)}
+.br{border-left:1.5px solid var(--ink);border-right:1.5px solid var(--ink);width:6px}
+.br.l{border-right:0;border-radius:4px 0 0 4px}.br.rr{border-left:0;border-radius:0 4px 4px 0}
+.split td.s2 .cell{border-left:1px dashed var(--soft)}
+.inwrap{max-width:420px}
+@media(max-width:900px){.cmp{grid-template-columns:minmax(0,1fr)}.side{padding:0}.multi{border-left:0;border-top:3px dotted var(--red);padding-top:14px;margin-top:6px}}
+.memo{margin-top:6px;padding:12px 16px;border-radius:10px;background:var(--card);border:1.5px solid var(--line);font-size:15px;line-height:1.7;overflow-wrap:anywhere}
+.memo b{font-weight:600}.memo .t1{color:var(--h1);font-weight:600}.memo .t2{color:var(--h2);font-weight:600}
+.memo .eq{font-variant-numeric:tabular-nums}
+.memo .hint{color:var(--soft)}
+
+</style>
+
+<main id="steps"></main>
+
+<style>
+.bars{display:grid;gap:10px;margin-top:4px}
+.brow{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:10px;align-items:center}
+.brow .tk{font-family:Gaegu,cursive;font-size:18px;text-align:right}
+.bset{display:grid;gap:2px}
+.bar{display:grid;grid-template-columns:minmax(0,1fr) 3.4em;gap:6px;align-items:center;font-size:12.5px;font-variant-numeric:tabular-nums}
+.bar i{display:block;height:9px;border-radius:5px;background:var(--ink);transition:width .35s}
+.bar.h1 i{background:var(--h1)}.bar.h2 i{background:var(--h2)}
+.bar span{text-align:right;color:var(--soft)}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:14px;color:var(--soft);margin-bottom:6px}
+.legend i{display:inline-block;width:14px;height:9px;border-radius:5px;margin-right:6px;vertical-align:middle}
+.take{font-size:clamp(19px,2.2vw,24px);line-height:1.45;max-width:46em;margin:4px 0 16px;padding:10px 16px;border-left:5px solid var(--red);background:var(--card);border-radius:0 10px 10px 0}
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+.sum div{padding:14px 16px;border-radius:10px;background:var(--card);border:1.5px solid var(--line)}
+.sum h3{font-size:22px;margin-bottom:4px}
+footer{color:var(--soft);font-size:14px}
+.concl{margin-top:14px;padding:12px 16px;border-left:4px solid var(--red);background:color-mix(in srgb,var(--red) 6%,transparent);border-radius:0 10px 10px 0}
+.concl h4{margin:0 0 4px;font-family:Gaegu,cursive;font-size:21px}
+.concl ul{margin:0;padding-left:1.2em}.concl li{margin:2px 0}.concl p{margin:6px 0 0}
+.final{border-top:3px dotted var(--red);margin-top:14px;padding-top:14px}
+.cgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px 28px;margin-top:8px}
+.cdim{display:grid;grid-template-columns:4.2em minmax(0,1fr);gap:4px 10px;align-items:center;margin-bottom:10px}
+.cdim .dl{font-family:Gaegu,cursive;font-size:18px;grid-row:span 2;text-align:right}
+.sbar{display:grid;grid-template-columns:3.6em minmax(0,1fr) 3.4em;gap:6px;align-items:center;font-size:12.5px;font-variant-numeric:tabular-nums}
+.sbar b{font-weight:400;color:var(--soft)}
+.sbar span{text-align:right}
+.stk{display:flex;height:14px;border-radius:4px;overflow:hidden;transition:width .35s}
+.stk i{display:block;height:100%;border-right:1px solid var(--bg)}
+.vb{display:block;height:12px;border-radius:5px;background:var(--ink);transition:width .35s}
+.diff{font-size:12.5px;color:var(--soft);grid-column:2}
+.tleg{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:14px;margin:6px 0 10px}
+.tleg i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.ch{font-size:20px;margin:0 0 2px}
+</style>
+<section class="band step">
+  <h2 class="hand pill q">정리: 어디서 갈라지나</h2>
+  <p class="take">멀티헤드는 헤드마다 서로 다른 토큰에 <b style="color:var(--h1)">뚜렷하게</b> 집중할 수 있어요. 그래서 여러 기준이 하나로 섞여 흐려지는 싱글헤드와 달리, <b style="color:var(--h2)">각 관계가 두드러진 채로</b> 살아남아요.</p>
+  <div class="sum">
+    <div><h3 class="hand">투영까지는 같아요</h3>3×4 W 한 벌 = 3×2 W 두 벌을 옆으로 붙인 것. 그래서 queries, keys, values의 숫자도 똑같고, 묶는 방식만 달라요.</div>
+    <div><h3 class="hand">점수에서 갈라져요</h3>싱글헤드 점수는 4칸 내적이라 <b>헤드 1 점수 + 헤드 2 점수</b>가 돼요. 멀티헤드는 6×6 점수표가 두 장 생겨요.</div>
+    <div><h3 class="hand">가중치가 한 장이냐 두 장이냐</h3>싱글헤드는 더한 점수로 소프트맥스를 한 번 하니까 절충안 한 장만 남아요. 멀티헤드는 헤드마다 자기 기준의 가중치를 따로 가져요.</div>
+  </div>
+</section>
+<footer class="band">모든 숫자(임베딩, W 행렬)는 설명을 위해 직접 설계한 값이에요. 학습된 모델에서는 헤드의 역할이 이렇게 깔끔하게 나뉘지 않는 경우가 많아요. 실제 구현에서는 이어 붙인 뒤 출력 투영(out_proj) 선형층을 한 번 더 통과해요. 스케일링은 싱글헤드 ÷√4, 멀티헤드 ÷√2 (key 차원 기준).</footer>
+
+<script>
+{
+const T=['고양이가','공을','쫓다가','지쳐서','결국','잠들었다'];
+const X=[[.9,.1,.1],[.4,.1,.2],[.1,.2,.8],[.1,.9,.3],[.1,.3,.1],[.2,.3,.9]];
+const W1={q:[[.1,0],[0,.1],[2,1]],k:[[2.2,1],[.1,0],[0,.1]],v:[[1,.8],[.1,0],[0,.1]]};
+const W2={q:[[0,.1],[.1,0],[2,1]],k:[[.1,0],[2,1],[0,.1]],v:[[0,.1],[1,.8],[.1,0]]};
+const cat=(A,B)=>A.map((r,i)=>r.concat(B[i]));
+const mm=(A,B)=>A.map(r=>B[0].map((_,j)=>r.reduce((s,a,k)=>s+a*B[k][j],0)));
+const tr=A=>A[0].map((_,j)=>A.map(r=>r[j]));
+const jong=t=>{const c=t.charCodeAt(t.length-1)-0xAC00;return c>=0&&c<11172&&c%28!==0};
+const JS={has:jong};const P=(t,a,b)=>'‘'+t+'’'+(jong(t)?b:a);
+const f=x=>x===-Infinity?'−∞':x.toFixed(3);
+const f2=x=>(+x.toFixed(2)).toString();
+const st={sel:5,mask:false,pick:{step:'s',m:'S',i:5,j:0}};
+let R={};
+
+function build(W,dk){
+  const Q=mm(X,W.q),K=mm(X,W.k),V=mm(X,W.v);
+  const S=mm(Q,tr(K)).map((r,i)=>r.map((x,j)=>st.mask&&j>i?-Infinity:x));
+  const sc=Math.sqrt(dk);
+  const A=S.map(r=>{const z=r.map(x=>x/sc),m=Math.max(...z),e=z.map(x=>x===-Infinity?0:Math.exp(x-m)),t=e.reduce((a,b)=>a+b,0);return e.map(x=>x/t)});
+  return {W,Q,K,V,S,A,C:mm(A,V),dk,sc};
+}
+function compute(){
+  R.S=build({q:cat(W1.q,W2.q),k:cat(W1.k,W2.k),v:cat(W1.v,W2.v)},4);
+  R.H1=build(W1,2);R.H2=build(W2,2);
+  R.MC=cat(R.H1.C,R.H2.C);
+}
+
+/* matrix renderer. tint: 'split' (cols 0-1 head1, 2-3 head2), 'h1', 'h2', or none */
+function mx(M,o){
+  const rows=o.rows||T, cols=o.cols;
+  let h='<div class="sc"><table class="mx'+(o.tint==='split'?' split':'')+'">';
+  if(cols)h+='<tr><th></th><th></th>'+cols.map(c=>'<th>'+c+'</th>').join('')+'<th></th></tr>';
+  h+=M.map((r,i)=>{
+    const sel=o.selRows&&i===st.sel?' class="sel"':'';
+    return '<tr'+sel+'><th class="r">'+rows[i]+'</th><td class="br l"></td>'+r.map((x,j)=>{
+      let c='cell';
+      if(o.tint==='split')c+=j<2?' c1':' c2';else if(o.tint==='splitR')c+=i<2?' c1':' c2';else if(o.tint==='h1')c+=' c1';else if(o.tint==='h2')c+=' c2';
+      if(o.colSel===j)c+=' colsel';
+      if(x===-Infinity||(o.heat&&st.mask&&j>i))c+=' masked';
+      const p=st.pick;if(p.step===o.step&&p.m===o.m&&p.i===i&&p.j===j)c+=' pick';
+      let sty='';
+      if(o.heat&&x>0){const col=o.heat;sty=' style="background:color-mix(in srgb,'+col+' '+Math.round(x*85+4)+'%,transparent)"'}
+      return '<td'+(o.tint==='split'&&j===2?' class="s2"':'')+'><button class="'+c+'"'+sty+' data-step="'+o.step+'" data-m="'+o.m+'" data-i="'+i+'" data-j="'+j+'">'+f(x)+'</button></td>';
+    }).join('')+'<td class="br rr"></td></tr>';
+  }).join('');
+  return h+'</table></div>';
+}
+const ROLE={1:'누가? 주어 찾기',2:'왜? 이유 찾기'};
+const hbox=(n,inner,sub)=>'<div class="head h'+n+'"><div class="hand hh">헤드 '+n+' ('+ROLE[n]+')'+(sub?' · '+sub:'')+'</div><div class="eqrow">'+inner+'</div></div>';
+const lab=(t,c)=>'<div class="hand lab '+c+'">'+t+'</div>';
+const memo=id=>'<div class="memo" id="memo-'+id+'"></div>';
+
+const STEPS=[
+ {id:'w',sub:'W_query → W_key → W_value',pill:'W 행렬: 숫자는 같고 묶는 방식만 달라요',cls:'q',note:['싱글헤드의 3×4 W = 헤드 1의 W(앞 2열) + 헤드 2의 W(뒤 2열)를 옆으로 붙인 것'],
+  single:()=>blk('W_query','q',mx(R.S.W.q,{rows:['x1','x2','x3'],tint:'split',step:'w',m:'Sq'}))+blk('W_key','k',mx(R.S.W.k,{rows:['x1','x2','x3'],tint:'split',step:'w',m:'Sk'}))+blk('W_value','v',mx(R.S.W.v,{rows:['x1','x2','x3'],tint:'split',step:'w',m:'Sv'})),
+  head:(H,n)=>blk('W_query'+n,'q h'+n,mx(H.W.q,{rows:['x1','x2','x3'],tint:'h'+n,step:'w',m:'H'+n+'q'}))+blk('W_key'+n,'k h'+n,mx(H.W.k,{rows:['x1','x2','x3'],tint:'h'+n,step:'w',m:'H'+n+'k'}))+blk('W_value'+n,'v h'+n,mx(H.W.v,{rows:['x1','x2','x3'],tint:'h'+n,step:'w',m:'H'+n+'v'}))},
+ {id:'p',sub:'queries → keys → values',pill:'queries = inputs @ W_query (key, value도 같은 방식)',cls:'q',note:['맨 위 inputs의 각 행 × W 행렬','싱글헤드 query 4칸 = [헤드 1 query | 헤드 2 query]','여기까지는 차이가 없어요'],
+  single:()=>blk('queries','q',mx(R.S.Q,{tint:'split',step:'p',m:'SQ',selRows:1}))+blk('keys','k',mx(R.S.K,{tint:'split',step:'p',m:'SK',selRows:1}))+blk('values','v',mx(R.S.V,{tint:'split',step:'p',m:'SV',selRows:1})),
+  head:(H,n)=>blk('queries_'+n,'q h'+n,mx(H.Q,{tint:'h'+n,step:'p',m:'H'+n+'Q',selRows:1}))+blk('keys_'+n,'k h'+n,mx(H.K,{tint:'h'+n,step:'p',m:'H'+n+'K',selRows:1}))+blk('values_'+n,'v h'+n,mx(H.V,{tint:'h'+n,step:'p',m:'H'+n+'V',selRows:1}))},
+ {id:'s',pill:'attn_scores = queries @ keys.T',cls:'k',sub:'queries @ keys.T = scores',note:['keys.T = keys의 행과 열을 바꾼 것 (열이 토큰)','점수 칸을 누르면 곱해진 queries 행과 keys.T 열이 빨갛게 표시돼요','<b>여기서 갈라져요:</b> 싱글헤드 점수 = 헤드 1 점수 + 헤드 2 점수','멀티헤드는 6×6 점수표가 두 장'],
+  single:()=>blk('queries (6×4)','q',mx(R.S.Q,{tint:'split',step:'s',m:'SQ',selRows:1}))+op('@')+blk('keys.T (4×6)','k',mx(tr(R.S.K),{rows:['1','2','3','4'],cols:T,tint:'splitR',step:'s',m:'SKT',colSel:cs()}))+op('=','(6×4) @ (4×6) = (6×6)')+blk('attn_scores (6×6, 한 장)','n',mx(R.S.S,{cols:T,step:'s',m:'S',selRows:1})),
+  head:(H,n)=>blk('queries_'+n+' (6×2)','q h'+n,mx(H.Q,{tint:'h'+n,step:'s',m:'H'+n+'Q',selRows:1}))+op('@')+blk('keys_'+n+'.T (2×6)','k h'+n,mx(tr(H.K),{rows:['1','2'],cols:T,tint:'h'+n,step:'s',m:'H'+n+'KT',colSel:cs()}))+op('=','(6×2) @ (2×6) = (6×6)')+blk('attn_scores_'+n,'n h'+n,mx(H.S,{cols:T,tint:'h'+n,step:'s',m:'H'+n,selRows:1}))},
+ {id:'a',pill:'attn_weights = softmax(attn_scores ÷ √d_k)',cls:'v',note:['진한 칸일수록 가중치가 커요 (행 합 = 1)','아래 막대: 선택한 토큰이 누구를 얼마나 보는지 비교'],
+  single:()=>blk('attn_weights (÷√4)','n',mx(R.S.A,{cols:T,heat:'var(--soft)',step:'a',m:'S',selRows:1})),
+  head:(H,n)=>blk('attn_weights_'+n+' (÷√2)','n h'+n,mx(H.A,{cols:T,heat:'var(--h'+n+')',step:'a',m:'H'+n,selRows:1})),
+  extra:()=>'<div class="memo" id="bars"></div>'},
+ {id:'c',pill:'context_vec = attn_weights @ values',cls:'v',note:['context 칸을 누르면 곱해진 attn_weights 행과 values 열이 빨갛게 표시돼요','싱글헤드: 가중치 한 장으로 4칸을 한꺼번에 섞어요','멀티헤드: 헤드마다 자기 가중치로 2칸씩 섞은 뒤 이어 붙여요'],
+  single:()=>blk('attn_weights (6×6)','n',mx(R.S.A,{cols:T,heat:'var(--soft)',step:'c',m:'SA',selRows:1}))+op('@')+blk('values (6×4)','v',mx(R.S.V,{cols:['1','2','3','4'],tint:'split',step:'c',m:'SV',colSel:cc('S')}))+op('=','(6×6) @ (6×4) = (6×4)')+blk('context_vec (6×4)','n',mx(R.S.C,{cols:['1','2','3','4'],step:'c',m:'S',selRows:1})),
+  head:(H,n)=>blk('attn_weights_'+n+' (6×6)','n h'+n,mx(H.A,{cols:T,heat:'var(--h'+n+')',step:'c',m:'H'+n+'A',selRows:1}))+op('@')+blk('values_'+n+' (6×2)','v h'+n,mx(H.V,{cols:['1','2'],tint:'h'+n,step:'c',m:'H'+n+'V',colSel:cc('H'+n)}))+op('=','(6×6) @ (6×2) = (6×2)')+blk('context_'+n+' (6×2)','n h'+n,mx(H.C,{cols:['1','2'],tint:'h'+n,step:'c',m:'H'+n,selRows:1})),
+  sub:'weights @ values = context',
+  extra:()=>'<div class="final"><h3 class="hand sideh" style="color:var(--red)">최종 context_vec 비교</h3><div class="eqrow">'+blk('싱글헤드 context_vec (6×4)','n',mx(R.S.C,{cols:['1','2','3','4'],step:'c',m:'S',selRows:1}))+op('vs')+blk('멀티헤드 context_vec (이어 붙인 것, 6×4)','n',mx(R.MC,{cols:['1','2','3','4'],tint:'split',step:'c',m:'MC',selRows:1}))+'</div></div><div class="memo" id="ctxbars"></div>',
+  after:()=>'<div class="eqrow">'+blk('context_1 | context_2 이어 붙이기 → context_vec (6×4)','n',mx(R.MC,{cols:['1','2','3','4'],tint:'split',step:'c',m:'MC',selRows:1}))+'</div>'}
+];
+const op=(t,sh)=>'<div class="op">'+t+(sh?'<small>'+sh+'</small>':'')+'</div>';
+const cc=w=>{const p=st.pick;if(p.step!=='c'||/A$|V$/.test(p.m))return -1;if(p.m==='MC')return w==='H1'?(p.j<2?p.j:-1):w==='H2'?(p.j>=2?p.j-2:-1):-1;return p.m===w?p.j:-1};
+const cs=()=>st.pick.step==='s'&&!/Q$|KT$/.test(st.pick.m)?st.pick.j:-1;
+function blk(t,c,m){return '<div class="blk">'+lab(t,c)+m+'</div>'}
+
+function renderSteps(){
+  const el=document.getElementById('steps');
+  el.innerHTML='<section class="band step" id="st-x"><h2 class="hand pill" style="background:#f3ee8a;color:#2b2a27">inputs (6×3): 싱글헤드와 멀티헤드가 똑같이 쓰는 입력</h2><ul class="note"><li>토큰마다 3칸짜리 임베딩 벡터예요</li><li>설명을 위해 x1 = 주어/명사 느낌, x2 = 이유/상태 느낌, x3 = 동사 느낌으로 정했어요</li><li>queries, keys, values는 모두 inputs @ W로 만들어요 (6×3 @ 3×4 = 6×4, 6×3 @ 3×2 = 6×2)</li></ul><div class="inwrap">'+mx(X,{cols:['x1','x2','x3'],step:'x',m:'X',selRows:1})+'</div>'+memo('x')+'</section>'+STEPS.map(s=>{
+    const multi='<div class="heads">'+hbox(1,s.head(R.H1,1),s.sub)+hbox(2,s.head(R.H2,2),s.sub)+'</div>'+(s.after?s.after():'');
+    return '<section class="band step" id="st-'+s.id+'"><h2 class="hand pill '+s.cls+'">'+s.pill+'</h2><ul class="note">'+s.note.map(x=>'<li>'+x+'</li>').join('')+'</ul>'+
+      '<div class="cmp"><div class="side"><h3 class="hand sideh s">싱글헤드</h3><div class="eqrow">'+s.single()+'</div></div>'+
+      '<div class="side multi"><h3 class="hand sideh m">멀티헤드 (헤드 2개)</h3>'+multi+'</div></div>'+
+      (s.extra?s.extra():'')+memo(s.id)+'</section>';
+  }).join('');
+  ['x'].concat(STEPS.map(s=>s.id)).forEach(id=>{const m=document.getElementById('memo-'+id);m.innerHTML=st.pick.step===id?explain(st.pick):'<span class="hint">이 단계의 칸을 누르면 계산 과정이 여기에 나와요.</span>'});
+  if(0)STEPS.forEach(s=>{const m=document.getElementById('memo-'+s.id);m.innerHTML=st.pick.step===s.id?explain(st.pick):'<span class="hint">이 단계의 칸을 누르면 계산 과정이 여기에 나와요.</span>'});
+  renderBars();renderCtx();
+}
+
+function terms(a,b,cls){return a.map((x,k)=>'<span class="'+(cls?cls(k):'')+'">'+f(x)+'×'+f(b[k])+'</span>').join(' + ')}
+function explain(p){
+  const {step,m,i,j}=p;
+  const H=m.startsWith('H1')?R.H1:m.startsWith('H2')?R.H2:R.S;
+  const hn=m.startsWith('H1')?'헤드 1':m.startsWith('H2')?'헤드 2':'싱글헤드';
+  const split=k=>H===R.S?(k<2?'t1':'t2'):'';
+  if(step==='x'){const n=['query','key','value'];return '<b>'+T[i]+'</b>의 임베딩 '+(j+1)+'번째 칸 = <b>'+f(X[i][j])+'</b>. 이 행 ['+X[i].map(f).join(', ')+']에 W_query를 곱하면 '+T[i]+'의 query, W_key를 곱하면 key, W_value를 곱하면 value가 돼요. 이 칸(x'+(j+1)+')은 W 행렬의 x'+(j+1)+' 행과 곱해져요.'}
+  if(step==='w'){const W=H.W[m.slice(-1)];return '<b>'+hn+'</b> W 행렬의 '+(i+1)+'행 '+(j+1)+'열 = <b>'+f(W[i][j])+'</b>. 입력의 '+(i+1)+'번째 칸이 출력의 '+(j+1)+'번째 칸에 얼마나 섞이는지 정하는 값이에요.'+(H===R.S?' 이 값은 '+(j<2?'<span class="t1">헤드 1의 W</span>':'<span class="t2">헤드 2의 W</span>')+'에 있는 숫자와 같아요.':'')}
+  if(step==='p'){const t=m.slice(-1).toLowerCase(),W=H.W[t],col=W.map(r=>r[j]),O=H[m.slice(-1)];
+    const nm={q:'query',k:'key',v:'value'}[t];
+    return '<b>'+T[i]+'</b>의 '+nm+' '+(j+1)+'번째 칸 ('+hn+') = inputs의 '+T[i]+' 행 · W_'+nm+'의 '+(j+1)+'열<br><span class="eq">'+terms(X[i],col)+' = <b>'+f(O[i][j])+'</b></span>'}
+  if(step==='s'&&/KT$/.test(m))return 'keys.T의 '+(i+1)+'행 '+(j+1)+'열 = keys의 '+(j+1)+'행 '+(i+1)+'열, 즉 <b>'+T[j]+'</b>의 key '+(i+1)+'번째 칸이에요. 전치(.T)는 행과 열을 바꾼 것뿐이라 숫자는 그대로예요.<br>'+explain({step:'p',m:m.slice(0,-2)+'K',i:j,j:i});
+  if(step==='s'&&/Q$/.test(m))return explain({step:'p',m,i,j});
+  if(step==='s'){
+    const q=H.Q[i],k=H.K[j];
+    if(st.mask&&j>i)return '<b>'+T[i]+'</b> → <b>'+T[j]+'</b>: 미래 토큰이라 코잘 마스크로 <b>−∞</b>가 됐어요. 소프트맥스에서 e<sup>−∞</sup> = 0이라 가중치가 0이 돼요.';
+    let h='queries의 <b>'+T[i]+'</b> 행 · keys.T의 <b>'+T[j]+'</b> 열 ('+hn+')<br><span class="eq">';
+    if(H===R.S){const a=R.H1.S[i][j],b=R.H2.S[i][j];
+      h+='(<span class="t1">'+terms(q.slice(0,2),k.slice(0,2))+'</span>) + (<span class="t2">'+terms(q.slice(2),k.slice(2))+'</span>)<br>= <span class="t1">'+f(a)+'</span> + <span class="t2">'+f(b)+'</span> = <b>'+f(H.S[i][j])+'</b></span><br>앞 두 칸의 내적은 헤드 1 점수, 뒤 두 칸의 내적은 헤드 2 점수와 똑같아요. 싱글헤드는 둘을 <b>더해서</b> 하나로 만들어요.';
+    }else h+=terms(q,k)+' = <b>'+f(H.S[i][j])+'</b></span>';
+    return h}
+  if(step==='a'){
+    const r=H.S[i],z=r.map(x=>x/H.sc),e=z.map(x=>x===-Infinity?0:Math.exp(x)),t=e.reduce((a,b)=>a+b,0);
+    return '<b>'+T[i]+'</b> → <b>'+T[j]+'</b> 가중치 ('+hn+', ÷√'+H.dk+' = ÷'+f(H.sc)+')<br><span class="eq">점수 '+f(r[j])+' ÷ '+f(H.sc)+' = '+f(z[j])+' → e<sup>'+f(z[j])+'</sup> = '+f(e[j])+'<br>'+T[i]+' 행의 e 값 합계 = '+e.map(f).join(' + ')+' = '+f(t)+'<br>'+f(e[j])+' ÷ '+f(t)+' = <b>'+f(H.A[i][j])+'</b></span>'}
+  if(step==='c'&&/A$/.test(m))return explain({step:'a',m:m.slice(0,-1),i,j});
+  if(step==='c'&&/V$/.test(m))return explain({step:'p',m,i,j});
+  if(step==='c'){
+    let G=H,c=j,note='';
+    if(m==='MC'){G=j<2?R.H1:R.H2;c=j%2;note='<br>이 칸은 '+(j<2?'<span class="t1">헤드 1</span>':'<span class="t2">헤드 2</span>')+'의 context에서 그대로 가져온 값이에요.'}
+    const w=G.A[i],v=G.V.map(r=>r[c]);
+    const who=G===R.S?'싱글헤드':G===R.H1?'헤드 1':'헤드 2';
+    return '<b>'+T[i]+'</b>의 context '+(j+1)+'번째 칸 ('+who+') = '+T[i]+'의 가중치 × 각 토큰의 value '+(c+1)+'번째 칸, 전부 더하기<br><span class="eq">'+w.map((x,k)=>f(x)+'×'+f(v[k])).join(' + ')+' = <b>'+f(G.C[i][c])+'</b></span>'+note}
+  return '';
+}
+
+function renderBars(){
+  const el=document.getElementById('bars');if(!el)return;
+  const i=st.sel,mx=Math.max(...R.S.A[i],...R.H1.A[i],...R.H2.A[i]);
+  const one=(x,c)=>'<div class="bar '+c+'"><i style="width:'+(x/mx*100).toFixed(1)+'%"></i><span>'+x.toFixed(3)+'</span></div>';
+  const top=A=>T[A[i].indexOf(Math.max(...A[i]))];
+  el.innerHTML='<div class="hand" style="font-size:22px"><b>‘'+T[i]+'’</b>'+(JS.has(T[i])?'은':'는')+' 누구를 얼마나 볼까?</div>'+
+   '<div class="legend"><span><i style="background:var(--ink)"></i>싱글헤드 (가장 큼: '+top(R.S.A)+')</span><span><i style="background:var(--h1)"></i>헤드 1 (가장 큼: '+top(R.H1.A)+')</span><span><i style="background:var(--h2)"></i>헤드 2 (가장 큼: '+top(R.H2.A)+')</span></div>'+
+   '<div class="bars">'+T.map((t,j)=>'<div class="brow"><div class="tk">'+t+'</div><div class="bset">'+one(R.S.A[i][j],'s')+one(R.H1.A[i][j],'h1')+one(R.H2.A[i][j],'h2')+'</div></div>').join('')+'</div>'+weightNote(i);
+}
+
+
+function weightNote(i){
+  const ti=A=>A[i].indexOf(Math.max(...A[i]));
+  const a=ti(R.H1.A),b=ti(R.H2.A),z=ti(R.S.A);
+  const nm=(j,a,b)=>'<b>‘'+T[j]+'’</b>'+(j===i?'(자기 자신)':'')+(JS.has(T[j])?b:a);
+  let li;
+  if(st.mask&&i===0)li='<li>코잘 마스크 때문에 '+P(T[0],'는','은')+' 자기 자신만 볼 수 있어서 세 경우 모두 가중치가 1이에요. 다른 토큰 버튼을 눌러 보세요.</li>';
+  else{
+    li='<li><span class="t1">헤드 1</span>은 '+nm(a,'를','을')+' 가장 많이 봐요 ('+f(R.H1.A[i][a])+').</li><li><span class="t2">헤드 2</span>는 '+nm(b,'를','을')+' 가장 많이 봐요 ('+f(R.H2.A[i][b])+').</li>';
+    if(a!==b){
+      const lose=[[a,R.H1,'헤드 1'],[b,R.H2,'헤드 2']].filter(x=>x[0]!==z);
+      const win=[[a,R.H1,'헤드 1'],[b,R.H2,'헤드 2']].find(x=>x[0]===z);
+      li+='<li><b>싱글헤드</b>는 두 헤드의 점수를 더한 뒤 소프트맥스를 한 번만 하니까 '+nm(z,'가','이')+' 이겨요. '+(win&&R.S.A[i][z]<win[1].A[i][z]-0.05?'하지만 이긴 '+T[z]+'도 가중치가 '+win[2]+'의 '+f(win[1].A[i][z])+'보다 작아요 ('+f(R.S.A[i][z])+'). ':'')+lose.map(([j,H,n])=>R.S.A[i][j]<H.A[i][j]?n+'의 "'+P(T[j],'를','을')+' 봐야 해"라는 신호는 묻혀서 '+T[j]+' 가중치가 줄었어요 ('+f(H.A[i][j])+' → '+f(R.S.A[i][j])+').':n+'가 가장 많이 보던 '+T[j]+'의 가중치는 오히려 늘었지만 ('+f(H.A[i][j])+' → '+f(R.S.A[i][j])+'), 1등 자리는 '+P(T[z],'에게','에게')+' 내줬어요. "'+P(T[j],'를','을')+' 가장 많이 봐야 해"라는 헤드 2만의 기준이 따로 드러나지 않아요.'.replace('헤드 2만',n+'만')).join(' ')+'</li>';
+    }else li+='<li>이 토큰은 두 헤드가 같은 토큰을 가장 많이 봐서 싱글헤드도 '+nm(z,'를','을')+' 가장 많이 봐요. 기준이 겹치면 차이가 작아요. 다른 토큰도 눌러 보세요.</li>';
+  }
+  return '<div class="concl"><h4>이게 무슨 뜻일까?</h4><ul>'+li+'</ul><p>멀티헤드에서는 "누가?"와 "왜?" 두 기준이 각자의 가중치 행렬로 따로 살아 있어서 둘 다 또렷하게 볼 수 있어요. 싱글헤드에서는 점수가 더해지면서 하나로 섞여, 둘을 어중간하게 나눠 보는 절충안 한 장만 남아요.</p></div>';
+}
+const TC=['#2f9e6e','#d04f86','#d4a017','#5b6ee0','#9a5b35','#22a9bd'];
+function ctxNote(i,con){
+  const ex=[[R.H1,'헤드 1',[0,1],'1~2번','누가?'],[R.H2,'헤드 2',[2,3],'3~4번','왜?']].map(([H,n,ds,dl,role])=>{
+    const j=H.A[i].indexOf(Math.max(...H.A[i]));
+    const m=ds.reduce((s,d)=>s+con(H,d%2)[j],0),sg=ds.reduce((s,d)=>s+con(R.S,d)[j],0);
+    const chip='<i style="display:inline-block;width:11px;height:11px;border-radius:3px;background:'+TC[j]+';vertical-align:-1px;margin:0 3px"></i>';
+    return '<li><b>'+dl+' 칸 ('+role+')</b>: '+n+(n==='헤드 1'?'이':'가')+' '+P(T[j],'를','을')+' 가장 많이 봐서 '+chip+T[j]+' 조각이 '+(m>sg?'더 커요':'조금 작아요')+' (싱글 '+f(sg)+' → 멀티 '+f(m)+')</li>';
+  }).join('');
+  return '<div class="concl"><h4>결론: 멀티헤드는 왜 쓸까?</h4>'+
+   '<p>한 토큰이 "누구를 볼지"를 <b>여러 기준으로 동시에</b> 정하려고 써요. 예: ‘잠들었다’ → 누가?(고양이가) + 왜?(지쳐서)</p>'+
+   '<ul style="margin-top:6px">'+ex+'</ul></div>';
+}
+function renderCtx(){
+  const el=document.getElementById('ctxbars');if(!el)return;
+  const i=st.sel,sc=R.S.C[i],mc=R.MC[i],mx=Math.max(...sc,...mc);
+  const con=(G,c)=>G.A[i].map((w,j)=>w*G.V[j][c]);
+  const stk=(segs,tot,lab)=>'<div class="sbar"><b>'+lab+'</b><div class="stk" style="width:'+(tot/mx*100).toFixed(1)+'%">'+segs.map((x,j)=>'<i title="'+T[j]+': '+f(x)+'" style="flex:'+x.toFixed(5)+' 0 0;background:'+TC[j]+'"></i>').join('')+'</div><span>'+f(tot)+'</span></div>';
+  const vbar=(x,lab,col)=>'<div class="sbar"><b>'+lab+'</b><i class="vb" style="width:'+(x/mx*100).toFixed(1)+'%;background:'+col+'"></i><span>'+f(x)+'</span></div>';
+  let a='',b='';
+  for(let d=0;d<4;d++){
+    const H=d<2?R.H1:R.H2,hn=d<2?'헤드 1':'헤드 2',hc=d<2?'var(--h1)':'var(--h2)',df=mc[d]-sc[d];
+    a+='<div class="cdim"><div class="dl">'+(d+1)+'번 칸</div>'+vbar(sc[d],'싱글','var(--ink)')+vbar(mc[d],'멀티','color-mix(in srgb,'+hc+' 80%,transparent)')+'<div class="diff">차이 '+(df>=0?'+':'−')+Math.abs(df).toFixed(3)+' · 멀티 쪽은 '+hn+'에서 옴</div></div>';
+    b+='<div class="cdim"><div class="dl">'+(d+1)+'번 칸</div>'+stk(con(R.S,d),sc[d],'싱글')+stk(con(H,d%2),mc[d],'멀티')+'</div>';
+  }
+  el.innerHTML='<div class="hand" style="font-size:22px"><b>'+T[i]+'</b>의 context_vec: 싱글헤드 vs 멀티헤드(이어 붙인 것)</div>'+
+   '<div class="cgrid"><div><h3 class="hand ch">칸별 값 비교</h3><p class="note" style="margin:0 0 8px">같은 6×4 모양이지만 값이 달라요. 멀티헤드의 1~2번 칸은 헤드 1, 3~4번 칸은 헤드 2의 결과예요.</p>'+a+'</div>'+
+   '<div><h3 class="hand ch">각 칸은 누구의 value로 채워졌나</h3><p class="note" style="margin:0 0 4px">막대 한 칸 = 가중치 × 그 토큰의 value. 다 더하면 context 값이에요. 싱글헤드는 4칸 모두 가중치 한 장으로, 멀티헤드는 1~2번 칸은 헤드 1, 3~4번 칸은 헤드 2의 가중치로 섞어요.</p>'+
+   '<div class="tleg">'+T.map((t,j)=>'<span><i style="background:'+TC[j]+'"></i>'+t+'</span>').join('')+'</div>'+b+'</div></div>'+ctxNote(i,con);
+}
+function renderChips(){
+  document.getElementById('chips').innerHTML=T.map((t,i)=>'<button class="chip" aria-pressed="'+(i===st.sel)+'" data-t="'+i+'">'+t+'</button>').join('');
+}
+function all(){compute();renderChips();renderSteps()}
+
+document.getElementById('chips').addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(!b)return;st.sel=+b.dataset.t;all()});
+document.getElementById('mask').addEventListener('change',e=>{st.mask=e.target.checked;all()});
+document.getElementById('steps').addEventListener('click',e=>{
+  const b=e.target.closest('.cell');if(!b)return;
+  const p={step:b.dataset.step,m:b.dataset.m,i:+b.dataset.i,j:+b.dataset.j};
+  st.pick=p;if(p.step!=='w'&&!/KT$/.test(p.m))st.sel=p.i;
+  const y=b.getBoundingClientRect().top;
+  all();
+  const nb=document.querySelector('.cell.pick');if(nb){window.scrollBy(0,nb.getBoundingClientRect().top-y)}
+});
+all();
+}
+</script>
+</body>
+</html>
